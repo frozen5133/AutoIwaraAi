@@ -195,60 +195,7 @@ def increment_page_param(url: str) -> str | None:
     return urllib.parse.urlunparse(parsed._replace(query=new_query))
 
 
-<<<<<<< HEAD
-def get_history_upload_date_cutoff(history_path: str) -> date | None:
-    """履歴内の最新アップロード日の前日を走査境界として返す"""
-    if not os.path.exists(history_path):
-        return None
-
-    upload_dates = []
-    try:
-        with open(history_path, 'r', encoding='utf-8') as history_file:
-            for line in history_file:
-                if 'source:' not in line or 'output:' not in line:
-                    continue
-                source_url = line.split('source:', 1)[1].split(' | output:', 1)[0].strip()
-                page_date = extract_page_date_from_source(source_url)
-                try:
-                    upload_dates.append(date.fromisoformat(page_date))
-                except ValueError:
-                    continue
-    except OSError as e:
-        print(f"ダウンロード履歴を読み込めません: {history_path}: {e}")
-        return None
-
-    if not upload_dates:
-        return None
-    return max(upload_dates) - timedelta(days=1)
-
-
-def get_video_upload_date(driver, video_url: str) -> date | None:
-    """動画ページの動画ソースURLからアップロード日を取得する"""
-    list_window = driver.current_window_handle
-    driver.switch_to.new_window('tab')
-    try:
-        driver.get(video_url)
-        video_elements = driver.find_elements('tag name', 'video')
-        source_urls = [video.get_attribute('src') for video in video_elements]
-    finally:
-        driver.close()
-        driver.switch_to.window(list_window)
-
-    for source_url in source_urls:
-        if not source_url:
-            continue
-        page_date = extract_page_date_from_source(source_url)
-        try:
-            return date.fromisoformat(page_date)
-        except ValueError:
-            continue
-    return None
-
-
-def get_video_urls_from_list_page(list_url: str, history_path: str | None = None) -> list[str]:
-=======
 def get_video_urls_from_list_page(list_url: str) -> list[str]:
->>>>>>> parent of 8757a59 (Update iwara_download.py)
     """リストページから全ページの動画URLを取得（ページング対応）"""
     chrome_options = Options()
     chrome_options.add_argument('--headless=new')
@@ -284,18 +231,6 @@ def get_video_urls_from_list_page(list_url: str) -> list[str]:
             for teaser in teasers:
                 href = teaser.get_attribute('href')
                 if href and href.startswith(COMPARE_BASE_URL):
-<<<<<<< HEAD
-                    if cutoff_date:
-                        upload_date = get_video_upload_date(driver, href)
-                        if upload_date and upload_date < cutoff_date:
-                            print(
-                                f"アップロード日 {upload_date} が走査境界 "
-                                f"{cutoff_date} より前のため、以降のページをスキップします。"
-                            )
-                            reached_cutoff = True
-                            break
-=======
->>>>>>> parent of 8757a59 (Update iwara_download.py)
                     video_urls.append(href)
                     page_video_count += 1
 
