@@ -3,17 +3,59 @@ import re
 import urllib.parse
 import urllib.request
 import requests
+from datetime import date, datetime, timedelta
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from webdriver_manager.chrome import ChromeDriverManager
 import time
-from playlist import init_playlist_files, append_playlist_entry, finalize_playlist, generate_playlist_from_history, generate_playlist_by_file_count
+from playlist import (
+    init_playlist_files,
+    append_playlist_entry,
+    finalize_playlist,
+    generate_playlist_from_history,
+    generate_playlist_by_file_count,
+    extract_page_date_from_source,
+)
 
 USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
 DOWNLOAD_DELAY = 10  # ダウンロード間隔（秒）
 TARGET_URLS_LIST_FILE_PATH = 'R:\\target_urls.txt'  # 動画URLを記録するファイルのパス
 FAILURE_URLS_LIST_FILE_PATH = 'R:\\failure_urls.txt'  # ダウンロード失敗したURLを記録するファイルのパス
+VIDEO_PAGE_INFO_CACHE: dict[str, tuple[str, str, list[str]]] = {}
+
+
+def get_upload_date(source_url: str) -> date | None:
+    date_string = extract_page_date_from_source(source_url)
+    try:
+        return datetime.strptime(date_string, '%Y-%m-%d').date()
+    except ValueError:
+        return None
+
+
+def get_history_scan_cutoff() -> date | None:
+    history_path = os.path.join(BASE_OUTPUT_DIR, 'download_history.txt')
+    if not os.path.exists(history_path):
+        return None
+
+    history_dates: list[date] = []
+    try:
+        with open(history_path, 'r', encoding='utf-8') as history_file:
+            for line in history_file:
+                if 'source:' not in line or ' | output:' not in line:
+                    continue
+                source_url = line.split('source:', 1)[1].split(' | output:', 1)[0].strip()
+                upload_date = get_upload_date(source_url)
+                if upload_date:
+                    history_dates.append(upload_date)
+    except (OSError, UnicodeError) as e:
+        print(f"履歴ファイルの読み込みに失敗しました: {e}")
+        return None
+
+    if not history_dates:
+        return None
+    return min(history_dates) - timedelta(days=1)
+
 
 def sanitize_filename(name: str) -> str:
     """ファイル名に使えない文字を置換する"""
@@ -84,6 +126,9 @@ def select_largest_source(sources: list[str]) -> str | None:
 
 def extract_page_info(video_url: str) -> tuple[str, str, list[str]]:
     """Seleniumで動画ページをレンダリングし、username/title/video sourceを取得する"""
+    if video_url in VIDEO_PAGE_INFO_CACHE:
+        return VIDEO_PAGE_INFO_CACHE[video_url]
+
     chrome_options = Options()
     chrome_options.add_argument('--headless=new')
     chrome_options.add_argument('--disable-gpu')
@@ -119,7 +164,9 @@ def extract_page_info(video_url: str) -> tuple[str, str, list[str]]:
                     src = 'https:' + src
                 video_sources.append(src)
 
-        return username, title, video_sources
+        page_info = (username, title, video_sources)
+        VIDEO_PAGE_INFO_CACHE[video_url] = page_info
+        return page_info
     except Exception as e:
         print(f"ページ情報の取得に失敗しました: {e}")
         return 'unknown', 'unknown', []
@@ -197,6 +244,10 @@ def increment_page_param(url: str) -> str | None:
 
 def get_video_urls_from_list_page(list_url: str) -> list[str]:
     """リストページから全ページの動画URLを取得（ページング対応）"""
+    cutoff_date = get_history_scan_cutoff()
+    if cutoff_date:
+        print(f"履歴に基づくスキャン制限日: {cutoff_date} より前はスキップします。")
+
     chrome_options = Options()
     chrome_options.add_argument('--headless=new')
     chrome_options.add_argument('--disable-gpu')
@@ -210,6 +261,7 @@ def get_video_urls_from_list_page(list_url: str) -> list[str]:
     try:
         current_url = list_url
         page_index = 0
+        cutoff_reached = False
         
         while current_url and page_index < 100:  # 無限ループ対策
             print(f"\n--- ページ {page_index} を取得中: {current_url} ---")
@@ -231,8 +283,19 @@ def get_video_urls_from_list_page(list_url: str) -> list[str]:
             for teaser in teasers:
                 href = teaser.get_attribute('href')
                 if href and href.startswith(COMPARE_BASE_URL):
+                    if cutoff_date:
+                        _, _, sources = extract_page_info(href)
+                        upload_dates = [get_upload_date(source) for source in sources]
+                        upload_date = next((date for date in upload_dates if date), None)
+                        if upload_date and upload_date < cutoff_date:
+                            print(f"制限日より古い動画を検出したため、スキャンを終了します: {href} ({upload_date})")
+                            cutoff_reached = True
+                            break
                     video_urls.append(href)
                     page_video_count += 1
+
+            if cutoff_reached:
+                break
 
             if page_video_count == 0:
                 print(f"ページ {page_index} から動画URLを1件も取得できませんでした。ページングを終了します。")
