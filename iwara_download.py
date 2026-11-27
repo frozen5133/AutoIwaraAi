@@ -222,31 +222,27 @@ def get_history_upload_date_cutoff(history_path: str) -> date | None:
     return max(upload_dates) - timedelta(days=1)
 
 
-def get_video_upload_date(driver, teaser) -> date | None:
-    """動画カード内の日時属性からアップロード日を取得する"""
-    date_value = driver.execute_script(
-        """
-        const link = arguments[0];
-        const card = link.closest('article, li, .videoTeaser') || link.parentElement;
-        const dateElement = card && card.querySelector(
-            'time[datetime], [data-date], [data-created-at]'
-        );
-        return dateElement && (
-            dateElement.getAttribute('datetime') ||
-            dateElement.getAttribute('data-date') ||
-            dateElement.getAttribute('data-created-at')
-        );
-        """,
-        teaser
-    )
-    if not date_value:
-        return None
-
+def get_video_upload_date(driver, video_url: str) -> date | None:
+    """動画ページの動画ソースURLからアップロード日を取得する"""
+    list_window = driver.current_window_handle
+    driver.switch_to.new_window('tab')
     try:
-        normalized_date = str(date_value)[:10].replace('/', '-')
-        return date.fromisoformat(normalized_date)
-    except ValueError:
-        return None
+        driver.get(video_url)
+        video_elements = driver.find_elements('tag name', 'video')
+        source_urls = [video.get_attribute('src') for video in video_elements]
+    finally:
+        driver.close()
+        driver.switch_to.window(list_window)
+
+    for source_url in source_urls:
+        if not source_url:
+            continue
+        page_date = extract_page_date_from_source(source_url)
+        try:
+            return date.fromisoformat(page_date)
+        except ValueError:
+            continue
+    return None
 
 
 def get_video_urls_from_list_page(list_url: str, history_path: str | None = None) -> list[str]:
@@ -290,14 +286,15 @@ def get_video_urls_from_list_page(list_url: str, history_path: str | None = None
             for teaser in teasers:
                 href = teaser.get_attribute('href')
                 if href and href.startswith(COMPARE_BASE_URL):
-                    upload_date = get_video_upload_date(driver, teaser)
-                    if cutoff_date and upload_date and upload_date < cutoff_date:
-                        print(
-                            f"アップロード日 {upload_date} が走査境界 "
-                            f"{cutoff_date} より前のため、以降のページをスキップします。"
-                        )
-                        reached_cutoff = True
-                        break
+                    if cutoff_date:
+                        upload_date = get_video_upload_date(driver, href)
+                        if upload_date and upload_date < cutoff_date:
+                            print(
+                                f"アップロード日 {upload_date} が走査境界 "
+                                f"{cutoff_date} より前のため、以降のページをスキップします。"
+                            )
+                            reached_cutoff = True
+                            break
                     video_urls.append(href)
                     page_video_count += 1
 
