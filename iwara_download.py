@@ -3,12 +3,13 @@ import re
 import urllib.parse
 import urllib.request
 import requests
+from datetime import date, timedelta
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from webdriver_manager.chrome import ChromeDriverManager
 import time
-from playlist import init_playlist_files, append_playlist_entry, finalize_playlist, generate_playlist_from_history, generate_playlist_by_file_count
+from playlist import init_playlist_files, append_playlist_entry, finalize_playlist, generate_playlist_from_history, generate_playlist_by_file_count, extract_page_date_from_source
 
 USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
 DOWNLOAD_DELAY = 10  # ダウンロード間隔（秒）
@@ -195,8 +196,65 @@ def increment_page_param(url: str) -> str | None:
     return urllib.parse.urlunparse(parsed._replace(query=new_query))
 
 
-def get_video_urls_from_list_page(list_url: str) -> list[str]:
+def get_history_upload_date_cutoff(history_path: str) -> date | None:
+    """履歴内の最新アップロード日の前日を走査境界として返す"""
+    if not os.path.exists(history_path):
+        return None
+
+    upload_dates = []
+    try:
+        with open(history_path, 'r', encoding='utf-8') as history_file:
+            for line in history_file:
+                if 'source:' not in line or 'output:' not in line:
+                    continue
+                source_url = line.split('source:', 1)[1].split(' | output:', 1)[0].strip()
+                page_date = extract_page_date_from_source(source_url)
+                try:
+                    upload_dates.append(date.fromisoformat(page_date))
+                except ValueError:
+                    continue
+    except OSError as e:
+        print(f"ダウンロード履歴を読み込めません: {history_path}: {e}")
+        return None
+
+    if not upload_dates:
+        return None
+    return max(upload_dates) - timedelta(days=1)
+
+
+def get_video_upload_date(driver, teaser) -> date | None:
+    """動画カード内の日時属性からアップロード日を取得する"""
+    date_value = driver.execute_script(
+        """
+        const link = arguments[0];
+        const card = link.closest('article, li, .videoTeaser') || link.parentElement;
+        const dateElement = card && card.querySelector(
+            'time[datetime], [data-date], [data-created-at]'
+        );
+        return dateElement && (
+            dateElement.getAttribute('datetime') ||
+            dateElement.getAttribute('data-date') ||
+            dateElement.getAttribute('data-created-at')
+        );
+        """,
+        teaser
+    )
+    if not date_value:
+        return None
+
+    try:
+        normalized_date = str(date_value)[:10].replace('/', '-')
+        return date.fromisoformat(normalized_date)
+    except ValueError:
+        return None
+
+
+def get_video_urls_from_list_page(list_url: str, history_path: str | None = None) -> list[str]:
     """リストページから全ページの動画URLを取得（ページング対応）"""
+    cutoff_date = get_history_upload_date_cutoff(history_path) if history_path else None
+    if cutoff_date:
+        print(f"履歴に基づく走査境界: {cutoff_date} より前の動画で終了します。")
+
     chrome_options = Options()
     chrome_options.add_argument('--headless=new')
     chrome_options.add_argument('--disable-gpu')
@@ -228,11 +286,23 @@ def get_video_urls_from_list_page(list_url: str) -> list[str]:
                     print(f"セレクタ '{selector}' では見つかりませんでした。")
 
             page_video_count = 0
+            reached_cutoff = False
             for teaser in teasers:
                 href = teaser.get_attribute('href')
                 if href and href.startswith(COMPARE_BASE_URL):
+                    upload_date = get_video_upload_date(driver, teaser)
+                    if cutoff_date and upload_date and upload_date < cutoff_date:
+                        print(
+                            f"アップロード日 {upload_date} が走査境界 "
+                            f"{cutoff_date} より前のため、以降のページをスキップします。"
+                        )
+                        reached_cutoff = True
+                        break
                     video_urls.append(href)
                     page_video_count += 1
+
+            if reached_cutoff:
+                break
 
             if page_video_count == 0:
                 print(f"ページ {page_index} から動画URLを1件も取得できませんでした。ページングを終了します。")
@@ -363,7 +433,8 @@ if __name__ == '__main__':
                     video_urls = [list_url]
                     print(f'動画ページのURLが指定されました: {list_url}')
                 else:
-                    video_urls = get_video_urls_from_list_page(list_url)
+                    history_path = os.path.join(BASE_OUTPUT_DIR, 'download_history.txt')
+                    video_urls = get_video_urls_from_list_page(list_url, history_path)
                     print(f'見つかった動画URL: {len(video_urls)} 件')
 
                 # 動画URLにメタデータを付与して保存
