@@ -3,13 +3,12 @@ import re
 import urllib.parse
 import urllib.request
 import requests
-from datetime import date, timedelta
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from webdriver_manager.chrome import ChromeDriverManager
 import time
-from playlist import init_playlist_files, append_playlist_entry, finalize_playlist, generate_playlist_from_history, generate_playlist_by_file_count, extract_page_date_from_source
+from playlist import init_playlist_files, append_playlist_entry, finalize_playlist, generate_playlist_from_history, generate_playlist_by_file_count
 
 USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
 DOWNLOAD_DELAY = 10  # ダウンロード間隔（秒）
@@ -196,6 +195,7 @@ def increment_page_param(url: str) -> str | None:
     return urllib.parse.urlunparse(parsed._replace(query=new_query))
 
 
+<<<<<<< HEAD
 def get_history_upload_date_cutoff(history_path: str) -> date | None:
     """履歴内の最新アップロード日の前日を走査境界として返す"""
     if not os.path.exists(history_path):
@@ -246,11 +246,10 @@ def get_video_upload_date(driver, video_url: str) -> date | None:
 
 
 def get_video_urls_from_list_page(list_url: str, history_path: str | None = None) -> list[str]:
+=======
+def get_video_urls_from_list_page(list_url: str) -> list[str]:
+>>>>>>> parent of 8757a59 (Update iwara_download.py)
     """リストページから全ページの動画URLを取得（ページング対応）"""
-    cutoff_date = get_history_upload_date_cutoff(history_path) if history_path else None
-    if cutoff_date:
-        print(f"履歴に基づく走査境界: {cutoff_date} より前の動画で終了します。")
-
     chrome_options = Options()
     chrome_options.add_argument('--headless=new')
     chrome_options.add_argument('--disable-gpu')
@@ -282,10 +281,10 @@ def get_video_urls_from_list_page(list_url: str, history_path: str | None = None
                     print(f"セレクタ '{selector}' では見つかりませんでした。")
 
             page_video_count = 0
-            reached_cutoff = False
             for teaser in teasers:
                 href = teaser.get_attribute('href')
                 if href and href.startswith(COMPARE_BASE_URL):
+<<<<<<< HEAD
                     if cutoff_date:
                         upload_date = get_video_upload_date(driver, href)
                         if upload_date and upload_date < cutoff_date:
@@ -295,11 +294,10 @@ def get_video_urls_from_list_page(list_url: str, history_path: str | None = None
                             )
                             reached_cutoff = True
                             break
+=======
+>>>>>>> parent of 8757a59 (Update iwara_download.py)
                     video_urls.append(href)
                     page_video_count += 1
-
-            if reached_cutoff:
-                break
 
             if page_video_count == 0:
                 print(f"ページ {page_index} から動画URLを1件も取得できませんでした。ページングを終了します。")
@@ -430,8 +428,7 @@ if __name__ == '__main__':
                     video_urls = [list_url]
                     print(f'動画ページのURLが指定されました: {list_url}')
                 else:
-                    history_path = os.path.join(BASE_OUTPUT_DIR, 'download_history.txt')
-                    video_urls = get_video_urls_from_list_page(list_url, history_path)
+                    video_urls = get_video_urls_from_list_page(list_url)
                     print(f'見つかった動画URL: {len(video_urls)} 件')
 
                 # 動画URLにメタデータを付与して保存
